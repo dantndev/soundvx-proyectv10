@@ -1,0 +1,186 @@
+@page "/"
+@using SoundVX.Data
+@using SoundVX.Services
+@using Microsoft.AspNetCore.Components.Web.Virtualization
+@inject DatabaseService DbService
+@inject SampleScannerService ScannerService
+@inject IJSRuntime JS
+#if WINDOWS
+@inject SoundVX.Platforms.Windows.NativeDragService DragService
+#endif
+
+<div class="app-container">
+    <!-- Header -->
+    <header class="header">
+        <h2 style="margin-right: 20px;">SoundVX</h2>
+        <input class="search-bar" placeholder="Search samples..." @bind="searchQuery" @bind:event="oninput" @onkeyup="PerformSearch" />
+        <button class="nav-item" style="margin-left: auto;" @onclick="ScanLibrary">Rescan Library</button>
+    </header>
+
+    <!-- Sidebar -->
+    <aside class="sidebar">
+        <h3>Collections</h3>
+        @foreach (var col in collections)
+        {
+            <div class="nav-item">@col.Name</div>
+        }
+        <div class="nav-item" style="color: #3B82F6;" @onclick="AddCollection">+ Add Folder</div>
+    </aside>
+
+    <!-- Main Grid -->
+    <main class="main-content">
+        <table class="sample-grid">
+            <thead>
+                <tr>
+                    <th style="width: 40%">Name</th>
+                    <th style="width: 15%">Time</th>
+                    <th style="width: 15%">BPM</th>
+                    <th style="width: 15%">Key</th>
+                    <th style="width: 15%">Category</th>
+                </tr>
+            </thead>
+            <tbody>
+                <!-- We use Virtualize for performance, but we need to hook JS events to rendered items.
+                     The OnAfterRender approach is tricky with Virtualize because items appear/disappear.
+
+                     ALTERNATIVE: We don't use the JS loop for every row (too heavy).
+                     We use a container-level event delegation or simply revert to @ondragstart but with
+                     preventDefault? Blazor @ondragstart doesn't support preventDefault easily.
+
+                     BEST APPROACH FOR DRAG OUT:
+                     Use a small JS helper that initializes the row when it renders.
+                     We can use `OnAfterRender` or a custom component for the Row.
+                     For simplicity in this single file, we will use a unique ID for each row and call JS.
+                -->
+                <Virtualize Items="@samples" Context="sample" OverscanCount="20">
+                    <ItemContent>
+                        <tr class="sample-row @(currentSample == sample ? "selected" : "")"
+                            id="@($"row-{sample.Id}")"
+                            draggable="true"
+                            @onclick="() => PlaySample(sample)">
+
+                            <!-- We use a small script component or call JS in OnAfterRender?
+                                 Calling JS for every row in Virtualize is bad for perf.
+
+                                 BETTER: Use a global delegated listener in index.html on the table body.
+                                 "event.target.closest('tr')"
+
+                                 Let's update index.html to do delegation instead of per-row init.
+                                 Wait, the plan was to refine Index.razor.
+                                 Let's stick to the delegated approach in JS (it's much cleaner).
+                                 But I need to pass the file path. Data attributes!
+                            -->
+
+                            <!-- We add data-filepath to the row -->
+                            <td data-filepath="@sample.FilePath">@sample.Filename</td>
+                            <td data-filepath="@sample.FilePath">@sample.DurationDisplay</td>
+                            <td data-filepath="@sample.FilePath">@(sample.BPM > 0 ? sample.BPM.ToString() : "-")</td>
+                            <td data-filepath="@sample.FilePath">@sample.Key</td>
+                            <td data-filepath="@sample.FilePath"><span style="background: #333; padding: 2px 6px; border-radius: 4px;">@sample.Category</span></td>
+                        </tr>
+                    </ItemContent>
+                </Virtualize>
+            </tbody>
+        </table>
+    </main>
+
+    <!-- Footer Player -->
+    <footer class="footer">
+        <button class="play-btn" @onclick="TogglePlay">
+            @if (isPlaying) { <span>⏸</span> } else { <span>▶</span> }
+        </button>
+        <div style="flex: 1">
+            <div style="font-size: 14px; font-weight: bold;">@(currentSample?.Filename ?? "No Sample Selected")</div>
+            <div style="font-size: 12px; color: #888;">@(currentSample?.DurationDisplay ?? "--:--")</div>
+        </div>
+        <audio @ref="audioPlayer" src="@audioSrc" autoplay @onended="OnAudioEnded"></audio>
+    </footer>
+</div>
+
+@code {
+    private List<Sample> samples = new();
+    private List<Collection> collections = new();
+    private string searchQuery = "";
+    private Sample? currentSample;
+    private ElementReference audioPlayer;
+    private string audioSrc = "";
+    private bool isPlaying = false;
+    private DotNetObjectReference<Index>? dotNetHelper;
+
+    protected override async Task OnInitializedAsync()
+    {
+        dotNetHelper = DotNetObjectReference.Create(this);
+        await LoadData();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            // Initialize the global drag listener on the main content area
+            await JS.InvokeVoidAsync("initGlobalDragListener", dotNetHelper);
+        }
+    }
+
+    private async Task LoadData()
+    {
+        collections = await DbService.GetCollectionsAsync();
+        samples = await DbService.GetAllSamplesAsync();
+    }
+
+    private async Task PerformSearch()
+    {
+        samples = await DbService.SearchSamplesAsync(searchQuery);
+    }
+
+    private async Task AddCollection()
+    {
+        var musicPath = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
+        await DbService.AddCollectionAsync(musicPath);
+        await LoadData();
+        await ScanLibrary();
+    }
+
+    private async Task ScanLibrary()
+    {
+        foreach(var col in collections)
+        {
+            await ScannerService.ScanCollectionAsync(col.Path);
+        }
+        await LoadData();
+    }
+
+    private void PlaySample(Sample sample)
+    {
+        currentSample = sample;
+        var encodedPath = System.Net.WebUtility.UrlEncode(sample.FilePath);
+        audioSrc = $"https://local.stream/stream?path={encodedPath}";
+        isPlaying = true;
+        StateHasChanged();
+    }
+
+    private void TogglePlay()
+    {
+        // Toggle logic
+    }
+
+    private void OnAudioEnded()
+    {
+        isPlaying = false;
+    }
+
+    [JSInvokable]
+    public void StartNativeDrag(string filePath)
+    {
+#if WINDOWS
+        // Offload to thread to ensure UI doesn't hang if DragService blocks
+        // But DragService handles threading inside.
+        DragService.StartNativeDrag(filePath);
+#endif
+    }
+
+    public void Dispose()
+    {
+        dotNetHelper?.Dispose();
+    }
+}

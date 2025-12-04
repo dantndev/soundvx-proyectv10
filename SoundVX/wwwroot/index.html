@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>SoundVX</title>
+    <base href="/" />
+    <link href="css/app.css" rel="stylesheet" />
+</head>
+
+<body>
+
+    <div id="app">Loading...</div>
+
+    <div id="blazor-error-ui">
+        An unhandled error has occurred.
+        <a href="" class="reload">Reload</a>
+        <a class="dismiss">🗙</a>
+    </div>
+
+    <script src="_framework/blazor.webview.js" autostart="false"></script>
+
+    <script>
+        // Global Drag Listener using Event Delegation
+        window.initGlobalDragListener = (dotnetHelper) => {
+            document.addEventListener('dragstart', (e) => {
+                // Check if the dragged element is a row or inside a row with data-filepath
+                // We looked for the 'tr' in the Razor, but put data-filepath on 'td'.
+                // Let's find the closest element with data-filepath.
+                const target = e.target;
+                const row = target.closest('tr'); // The TR has the draggable=true
+
+                if (row && row.getAttribute('draggable') === 'true') {
+                    // Find the filepath. We put it on the TDs or we can put it on the TR.
+                    // Let's look at the razor again. We put it on TDs in the updated code.
+                    // Actually, putting it on the TR is cleaner.
+                    // But if it's on TDs, we find the first one.
+
+                    let filePath = null;
+                    const td = row.querySelector('td[data-filepath]');
+                    if (td) {
+                        filePath = td.getAttribute('data-filepath');
+                    }
+
+                    if (filePath) {
+                        e.preventDefault(); // Stop browser drag
+                        dotnetHelper.invokeMethodAsync('StartNativeDrag', filePath);
+                    }
+                }
+            });
+        };
+    </script>
+
+</body>
+</html>
