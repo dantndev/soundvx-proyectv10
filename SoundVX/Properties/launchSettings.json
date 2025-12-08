@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "SoundVX": {
+      "commandName": "Project",
+      "nativeDebugging": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}
